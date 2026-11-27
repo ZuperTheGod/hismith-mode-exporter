@@ -43,7 +43,8 @@ def save_dec():
 def curve(fs_path, n=240):
     try:
         d = json.loads(Path(fs_path).read_text(encoding="utf-8"))
-        pts = d["metadata"]["hismith_speed_points"]
+        md = d["metadata"]
+        pts = md.get("hismith_points") or md["hismith_speed_points"]
         dur = max(d["metadata"].get("duration", 0) * 1000, pts[-1][0] + 100)
     except Exception:
         return []

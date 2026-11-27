@@ -18,7 +18,7 @@ V01T64*<dictionary>*<timeline>
 └ V + format version
 ```
 
-The value is the **speed (0–100)** for each tick.
+The value is the **stroke position (0–100)** for each tick (modes with `modeClass: "P"`). The rapid up/down in the decoded values is the stroking itself, so the samples map straight to funscript `{at, pos}` actions.
 
 ## Tokens
 
@@ -26,7 +26,7 @@ Tokens (in the timeline *and* inside each dictionary phrase) are separated by `G
 
 | token | meaning |
 |---|---|
-| `SSnnn` | 2 hex digits of speed `SS`, repeated `nnn` (hex, any length) ticks. `271` = speed 0x27 (39) for 1 tick, `00268` = speed 0 for 0x268 (616) ticks |
+| `SSnnn` | 2 hex digits of position `SS`, repeated `nnn` (hex, any length) ticks. `271` = position 0x27 (39) for 1 tick, `00268` = position 0 for 0x268 (616) ticks |
 | `Hiii,rrr` | insert dictionary phrase `iii` (hex index, 0-based), repeated `rrr` (hex) times |
 
 Phrases can reference earlier phrases with `H` too, so expand them recursively.

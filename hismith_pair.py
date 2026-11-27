@@ -67,11 +67,58 @@ def load_patterns(work, interval_ms):
     return pats
 
 
+def position_to_funscript(points, duration_ms, interval_ms=100, keep_all=False, invert=False, tolerance=1.0):
+    """Hismith modes (modeClass "P") store the stroke POSITION (0-100) every tick, so they map
+    straight onto funscript actions. `points` are change points [(t_ms, pos)]; each value holds
+    until the next one. By default it keeps turning points, the ends of flat stretches, and any other
+    sample a straight line between those would miss by more than `tolerance`; keep_all=True writes
+    every sample."""
+    if not points:
+        return [{"at": 0, "pos": 0}]
+    full = []
+    for i, (t, v) in enumerate(points):
+        full.append((t, v))
+        nxt = points[i + 1][0] if i + 1 < len(points) else max(duration_ms, t + interval_ms)
+        if nxt - t > interval_ms * 1.5:                 # value held -> mark the end of the hold
+            full.append((nxt - interval_ms, v))
+    if not keep_all and len(full) > 2:
+        keep = [True] + [False] * (len(full) - 2) + [True]
+        for i in range(1, len(full) - 1):                      # turns and the ends of flat stretches
+            d1, d2 = full[i][1] - full[i - 1][1], full[i + 1][1] - full[i][1]
+            if (d1 > 0) != (d2 > 0) or (d1 < 0) != (d2 < 0):
+                keep[i] = True
+        anchors = [i for i, k in enumerate(keep) if k]
+        for a, b in zip(anchors, anchors[1:]):                 # then any point a straight line can't reproduce
+            stack = [(a, b)]
+            while stack:
+                lo, hi = stack.pop()
+                if hi - lo < 2:
+                    continue
+                (t0, v0), (t1, v1) = full[lo], full[hi]
+                worst, wi = 0.0, -1
+                for i in range(lo + 1, hi):
+                    t, v = full[i]
+                    err = abs(v - (v0 + (v1 - v0) * (t - t0) / (t1 - t0)))
+                    if err > worst:
+                        worst, wi = err, i
+                if worst > tolerance:
+                    keep[wi] = True
+                    stack += [(lo, wi), (wi, hi)]
+        full = [p for p, k in zip(full, keep) if k]
+    out, last = [], -1
+    for t, v in full:
+        t = int(round(t))
+        if t > last:
+            pos = int(round(max(0.0, min(100.0, v))))
+            out.append({"at": t, "pos": 100 - pos if invert else pos})
+            last = t
+    return out
+
+
 def speed_to_funscript(points, duration_ms, max_hz, lo, hi, min_speed):
-    """Hismith patterns are rotation SPEED over time. Funscripts are POSITION.
-    Turn speed into full strokes whose frequency follows speed, so any funscript
-    player (Intiface / HismithFunscriptPlayer / Stash) drives the machine at the
-    same speed the pattern did."""
+    """LEGACY (--convert speed): treat values as rotation speed and synthesise strokes whose rate
+    follows it. Only for modes that really are speed curves; Hismith position modes should use
+    position_to_funscript."""
     actions, t, pos, k = [], 0.0, lo, 0
     actions.append({"at": 0, "pos": lo})
 
@@ -102,14 +149,23 @@ def speed_to_funscript(points, duration_ms, max_hz, lo, hi, min_speed):
     return out
 
 
+OLD_TYPES = {"hismith-speed-converted"}          # files written by earlier, wrong (speed) conversion
+
+
 def write_funscript(path, pat, args, source_note):
-    acts = speed_to_funscript(pat["points"], pat["duration_s"] * 1000, args.max_hz, args.lo, args.hi, args.min_speed)
+    if getattr(args, "convert", "position") == "speed":
+        acts = speed_to_funscript(pat["points"], pat["duration_s"] * 1000, args.max_hz, args.lo, args.hi, args.min_speed)
+        kind = "hismith-speed-converted"
+    else:
+        acts = position_to_funscript(pat["points"], pat["duration_s"] * 1000, args.interval_ms,
+                                     keep_all=args.all_points, invert=args.invert)
+        kind = "hismith-position"
     doc = {
         "version": "1.0", "inverted": False, "range": 100,
         "metadata": {"title": pat["name"], "creator": "Hismith app",
                      "description": source_note, "duration": round(pat["duration_s"]),
-                     "type": "hismith-speed-converted",
-                     "hismith_speed_points": [[int(t), round(s, 1)] for t, s in pat["points"]]},
+                     "type": kind,
+                     "hismith_points": [[int(t), round(s, 1)] for t, s in pat["points"]]},
         "actions": acts,
     }
     path.write_text(json.dumps(doc, separators=(",", ":")), encoding="utf-8")
@@ -345,11 +401,24 @@ def _same_strokes(a_bytes, path):
         return False
 
 
+def is_old_conversion(path):
+    """True for a funscript this tool wrote with the old speed conversion (safe to replace)."""
+    try:
+        return json.loads(path.read_bytes()).get("metadata", {}).get("type") in OLD_TYPES
+    except Exception:
+        return False
+
+
 def place(funscript_src, video, dry):
     data = funscript_src.read_bytes()
     for d in (video.with_suffix(".funscript"), video.with_name(video.stem + ".hismith.funscript")):
         if d.exists() and (d.read_bytes() == data or _same_strokes(data, d)):
             return d, "already there"
+    for d in (video.with_suffix(".funscript"), video.with_name(video.stem + ".hismith.funscript")):
+        if d.exists() and is_old_conversion(d) and json.loads(data).get("metadata", {}).get("type") not in OLD_TYPES:
+            if not dry:
+                d.write_bytes(data)
+            return d, "replaced old conversion" if not dry else "would replace old conversion"
     dest = video.with_suffix(".funscript")
     if dest.exists():
         dest = video.with_name(video.stem + ".hismith.funscript")
@@ -371,7 +440,11 @@ def main():
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--apply-review", action="store_true")
     ap.add_argument("--interval-ms", type=float, default=100, help="spacing of plain speed lists")
-    ap.add_argument("--max-hz", type=float, default=3.0, help="strokes/sec at 100%% speed")
+    ap.add_argument("--invert", action="store_true", help="flip positions (100 - pos) if strokes feel upside down")
+    ap.add_argument("--all-points", action="store_true", help="keep every 100 ms sample instead of just turning points")
+    ap.add_argument("--convert", choices=["position", "speed"], default="position",
+                    help="position (default, correct for Hismith 'P' modes) or legacy speed->strokes")
+    ap.add_argument("--max-hz", type=float, default=3.0, help="(speed mode only) strokes/sec at 100%% speed")
     ap.add_argument("--lo", type=int, default=0)
     ap.add_argument("--hi", type=int, default=100)
     ap.add_argument("--min-speed", type=float, default=3)
@@ -424,6 +497,11 @@ def main():
         placed = ""
         if r.get("decided") is not None:
             d = r["decided"]
+            dest = Path(d["dest"]) if d.get("dest") else None
+            if dest and dest.exists() and is_old_conversion(dest):
+                if not a.dry_run:
+                    dest.write_bytes(p["fs"].read_bytes())
+                d = dict(d, status="replaced old conversion" if not a.dry_run else "would replace old conversion")
             rows.append({"pattern": p["name"], "pattern_len_s": round(p["duration_s"], 1),
                          "status": "DONE review " + str(d.get("status")),
                          "placed": f'{d.get("status")}: {d.get("dest") or ""}', "action": "",

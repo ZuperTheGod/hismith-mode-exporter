@@ -32,13 +32,70 @@ class NameScoreTests(unittest.TestCase):
 
 
 class FunscriptTests(unittest.TestCase):
-    def test_speed_becomes_strokes(self):
-        pts = [(0, 50.0), (10000, 0.0)]
-        acts = hp.speed_to_funscript(pts, 12000, max_hz=2.0, lo=0, hi=100, min_speed=3)
-        moving = [a for a in acts if a["at"] < 10000]
-        # 50% of 2 Hz = 1 stroke/s = 2 moves/s -> ~20 moves in 10 s
-        self.assertTrue(18 <= len(moving) <= 22, len(moving))
+    def test_positions_are_used_directly(self):
+        # Hismith 'P' modes: one position every 100 ms
+        samples = [2, 2, 2, 2, 2, 1, 11, 15, 0, 3, 15, 7, 1, 16, 17, 0]
+        pts, prev = [], None
+        for i, v in enumerate(samples):
+            if v != prev:
+                pts.append((i * 100, float(v)))
+                prev = v
+        acts = hp.position_to_funscript(pts, len(samples) * 100, 100)
+        at = {a["at"]: a["pos"] for a in acts}
+        # every turning point lands at its exact time and position
+        for t, v in [(700, 15), (800, 0), (1000, 15), (1200, 1), (1400, 17), (1500, 0)]:
+            self.assertEqual(at.get(t), v, (t, v, acts))
+        self.assertEqual(at.get(400), 2)          # end of the opening hold is kept
         self.assertTrue(all(b["at"] > a["at"] for a, b in zip(acts, acts[1:])))
+
+    def test_reconstruction_error_is_tiny(self):
+        import bisect, random
+        rnd = random.Random(1)
+        samples = [int(50 + 45 * __import__("math").sin(i / 3.0) + rnd.randint(-3, 3)) for i in range(600)]
+        pts, prev = [], None
+        for i, v in enumerate(samples):
+            if v != prev:
+                pts.append((i * 100, float(v)))
+                prev = v
+        acts = hp.position_to_funscript(pts, len(samples) * 100, 100)
+        at, ps = [a["at"] for a in acts], [a["pos"] for a in acts]
+
+        def interp(t):
+            k = bisect.bisect_right(at, t) - 1
+            if k >= len(at) - 1:
+                return ps[-1]
+            return ps[k] + (ps[k + 1] - ps[k]) * (t - at[k]) / (at[k + 1] - at[k])
+        worst = max(abs(interp(i * 100) - v) for i, v in enumerate(samples))
+        self.assertLessEqual(worst, 1.0)
+
+    def test_invert(self):
+        acts = hp.position_to_funscript([(0, 10.0), (100, 90.0)], 200, 100, invert=True)
+        self.assertEqual([a["pos"] for a in acts][:2], [90, 10])
+
+    def test_legacy_speed_mode_still_available(self):
+        acts = hp.speed_to_funscript([(0, 50.0), (10000, 0.0)], 12000, max_hz=2.0, lo=0, hi=100, min_speed=3)
+        self.assertTrue(18 <= len([a for a in acts if a["at"] < 10000]) <= 22)
+
+
+class UpgradeOldConversionTests(unittest.TestCase):
+    def test_old_speed_file_is_replaced_but_user_scripts_are_not(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            v1, v2 = d / "ours.mp4", d / "theirs.mp4"
+            v1.write_bytes(b"x")
+            v2.write_bytes(b"x")
+            (d / "ours.funscript").write_text(json.dumps({"metadata": {"type": "hismith-speed-converted"},
+                                                         "actions": [{"at": 0, "pos": 0}]}))
+            (d / "theirs.funscript").write_text(json.dumps({"metadata": {"creator": "someone"},
+                                                           "actions": [{"at": 0, "pos": 0}]}))
+            src = d / "new.funscript"
+            src.write_text(json.dumps({"metadata": {"type": "hismith-position"}, "actions": [{"at": 0, "pos": 50}]}))
+            dest, st = hp.place(src, v1, dry=False)
+            self.assertEqual((dest.name, st), ("ours.funscript", "replaced old conversion"))
+            self.assertEqual(json.loads((d / "ours.funscript").read_text())["actions"][0]["pos"], 50)
+            dest, st = hp.place(src, v2, dry=False)
+            self.assertEqual(dest.name, "theirs.hismith.funscript")
+            self.assertEqual(json.loads((d / "theirs.funscript").read_text())["metadata"]["creator"], "someone")
 
 
 class PlaceTests(unittest.TestCase):

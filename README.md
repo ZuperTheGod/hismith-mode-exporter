@@ -21,16 +21,16 @@ phone ──APK──► rooted emulator ──(your mode list)──► local p
 
 ## What you get
 
-- Every mode in your account decoded at its full 100 ms resolution (speed 0–100).
-- A `.funscript` per mode. Speed is turned into strokes whose rate follows the speed curve, and the
-  original speed curve is kept in the funscript metadata.
+- Every mode in your account decoded at its full resolution: one stroke position (0–100) every 100 ms.
+- A `.funscript` per mode that reproduces those positions. It keeps every turn plus any point needed to
+  stay within 1 position unit of the original, and the raw samples are kept in the funscript metadata.
 - Auto-pairing to your video library by **name** and/or **length**:
   - **name**: fuzzy title match that ignores tags like `HMV`, `PMV`, `1080p`, `(60 max)`
   - **name + length**: a partial title plus a matching duration
   - **ID**: download-style names like `twittervid.com_Artist_969533.mp4` pair with a mode named `969533`.
     A rare exact code wins, and prefixes shared by thousands of files are ignored
   - **length only**: used when exactly one video in your library has that duration
-- A local **review page** for everything it isn't sure about: speed curve, top 3 candidates,
+- A local **review page** for everything it isn't sure about: stroke curve, top 3 candidates,
   in-page video preview, library search, one-click approve, undo.
 - Funscripts are written next to the video as `<video>.funscript`. **Existing scripts are never
   overwritten**. If one is already there, the new one becomes `<video>.hismith.funscript`.
@@ -91,8 +91,8 @@ On Windows you can double-click `hsx.bat` for a guided run.
 | `pair` | `--library` (repeatable) | folders to search |
 | `pair` | `--stash-db PATH` | Stash database (default `~/.stash/stash-go.sqlite`; skipped if missing) |
 | `pair` | `--probe-missing` | also `ffprobe` videos Stash doesn't know about |
-| `pair` | `--max-hz 3` | strokes per second at 100% speed. Lower = gentler |
-| `pair` | `--lo 0 --hi 100` | stroke range |
+| `pair` | `--invert` | flip positions if strokes feel upside down on your device |
+| `pair` | `--all-points` | write every 100 ms sample instead of the simplified curve |
 | `pair` | `--name-strong 88` / `--dur-tol 1.5` | how strict auto-pairing is |
 | `pair` | `--apply-review` | apply `y` rows from `work/pairing_review.csv` if you edit it by hand |
 | `pair` | | re-running is safe: choices you made on the review page are kept, and identical scripts are never written twice |
@@ -125,6 +125,10 @@ Everything the tool produces goes in `work/`:
   lengths for them. The tool still exports them, flags them, and tells you which ones.
 - Pairing is only as good as your file names. Modes with generic names (`My Movie 3`) or videos
   that aren't in your library end up on the review page.
+- Modes are treated as **positions** (Hismith `modeClass: "P"`). If you have speed-type modes, `--convert speed`
+  is available.
+- Funscripts from versions before this fix used a wrong speed-based conversion. Re-running `pair`
+  replaces those files automatically (only ones this tool wrote).
 - If Hismith changes their app or format, the capture or decoder may need updating. See
   [docs/FORMAT.md](docs/FORMAT.md) for how the format works.
 
