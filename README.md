@@ -27,6 +27,8 @@ phone ──APK──► rooted emulator ──(your mode list)──► local p
 - Auto-pairing to your video library by **name** and/or **length**:
   - **name**: fuzzy title match that ignores tags like `HMV`, `PMV`, `1080p`, `(60 max)`
   - **name + length**: a partial title plus a matching duration
+  - **ID**: download-style names like `twittervid.com_Artist_969533.mp4` pair with a mode named `969533`.
+    A rare exact code wins, and prefixes shared by thousands of files are ignored
   - **length only**: used when exactly one video in your library has that duration
 - A local **review page** for everything it isn't sure about: speed curve, top 3 candidates,
   in-page video preview, library search, one-click approve, undo.
@@ -93,6 +95,7 @@ On Windows you can double-click `hsx.bat` for a guided run.
 | `pair` | `--lo 0 --hi 100` | stroke range |
 | `pair` | `--name-strong 88` / `--dur-tol 1.5` | how strict auto-pairing is |
 | `pair` | `--apply-review` | apply `y` rows from `work/pairing_review.csv` if you edit it by hand |
+| `pair` | | re-running is safe: choices you made on the review page are kept, and identical scripts are never written twice |
 | `capture` | `--port 8080` | local proxy port |
 | `collect` | | re-decode an existing capture without the emulator |
 | `off` | | clear the emulator proxy if a capture was interrupted |

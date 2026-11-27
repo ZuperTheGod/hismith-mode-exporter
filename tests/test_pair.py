@@ -73,3 +73,95 @@ class MatchTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TwitterIdTests(unittest.TestCase):
+    """Downloads named <site>_<account>_<hexid>.mp4: the id is what identifies the video."""
+
+    def setUp(self):
+        self.args = SimpleNamespace(name_strong=88, dur_tol=1.5, len_only_min_name=0)
+        self.vids = [{"path": Path(f"twittervid.com_SomeArtist_{h}.mp4"), "dur": d, "title": ""}
+                     for h, d in [("969533", 634.4), ("aaa638", 250.0), ("583afd", 210.8), ("0945ab", 210.5)]]
+        self.vids += [{"path": Path("480P_600K_136038292.mp4"), "dur": 632.2, "title": ""},   # exact-length decoy
+                      {"path": Path("twittervid.com_f78468.mp4"), "dur": 153.0, "title": ""}]
+
+    def run_match(self, name, dur):
+        return hp.match([{"name": name, "points": [(0, 40.0)], "duration_s": dur}], self.vids, self.args)[0]
+
+    def test_bare_hex_id(self):
+        r = self.run_match("969533", 632.2)
+        self.assertTrue(r["auto"], r["why"])
+        self.assertEqual(r["top"][0]["video"].name, "twittervid.com_SomeArtist_969533.mp4")
+
+    def test_id_with_extra_words(self):
+        r = self.run_match("f78468 (remina HMV)", 151.7)
+        self.assertTrue(r["auto"], r["why"])
+        self.assertEqual(r["top"][0]["video"].name, "twittervid.com_f78468.mp4")
+
+    def test_account_prefix_alone_is_not_a_match(self):
+        r = self.run_match("someartist", 300.0)
+        self.assertFalse(r["auto"])
+
+    def test_wrong_id_does_not_match(self):
+        r = self.run_match("999999", 400.0)
+        self.assertFalse(r["auto"])
+
+
+class RespectDecisionsTests(unittest.TestCase):
+    def test_pair_keeps_review_choices(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            work, lib = d / "work", d / "lib"
+            work.mkdir()
+            lib.mkdir()
+            (lib / "Caramel Girls.mp4").write_bytes(b"x")
+            raw = [{"name": "Caramel Girls", "points": [[0, 40]], "duration_field": 210000},
+                   {"name": "Other", "points": [[0, 40]], "duration_field": 99000}]
+            (work / "patterns_raw.json").write_text(json.dumps(raw))
+            fs_other = str(work / "funscripts" / "Other.funscript")
+            (work / "review_decisions.json").write_text(json.dumps({fs_other: {"video": None, "status": "skipped"}}))
+            script = Path(__file__).resolve().parent.parent / "hismith_pair.py"
+            out = subprocess.run([sys.executable, str(script), "--work", str(work), "--library", str(lib),
+                                  "--stash-db", "none", "--dry-run"], capture_output=True, text=True).stdout
+            self.assertIn("1 already decided", out)
+            import csv
+            rows = list(csv.DictReader((work / "pairing_review.csv").open(encoding="utf-8-sig")))
+            other = [r for r in rows if r["pattern"] == "Other"][0]
+            self.assertTrue(other["status"].startswith("DONE"))
+
+
+class PrefilterTieTests(unittest.TestCase):
+    def test_real_match_survives_many_subset_ties(self):
+        # 300 videos that merely contain "collection" must not crowd out the real one
+        vids = [{"path": Path(f"collection_{i:04d}_HD.mp4"), "dur": 500.0 + i, "title": ""} for i in range(300)]
+        vids.append({"path": Path("Easter Collection [Diives].mp4"), "dur": 300.0, "title": ""})
+        args = SimpleNamespace(name_strong=88, dur_tol=1.5, len_only_min_name=0)
+        r = hp.match([{"name": "Easter Collection", "points": [(0, 40.0)], "duration_s": 299.0}], vids, args)[0]
+        self.assertEqual(r["top"][0]["video"].name, "Easter Collection [Diives].mp4")
+        self.assertTrue(r["auto"], r["why"])
+
+
+class LengthCrowdTests(unittest.TestCase):
+    def test_name_beats_crowded_exact_length(self):
+        # 50 random videos share the pattern's exact length; the right one has the name but a different length
+        vids = [{"path": Path(f"480P_600K_{100000 + i}.mp4"), "dur": 300.0, "title": ""} for i in range(50)]
+        vids.append({"path": Path("Easter Collection [Diives].mp4"), "dur": 144.0, "title": ""})
+        args = SimpleNamespace(name_strong=88, dur_tol=1.5, len_only_min_name=0)
+        r = hp.match([{"name": "Easter Collection", "points": [(0, 40.0)], "duration_s": 300.0}], vids, args)[0]
+        self.assertEqual(r["top"][0]["video"].name, "Easter Collection [Diives].mp4")
+
+
+class SameStrokesTests(unittest.TestCase):
+    def test_metadata_change_is_not_a_new_script(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            video = d / "clip.mp4"
+            video.write_bytes(b"x")
+            acts = [{"at": 0, "pos": 0}, {"at": 500, "pos": 100}]
+            (d / "clip.funscript").write_text(json.dumps({"metadata": {"description": "old"}, "actions": acts}))
+            src = d / "new.funscript"
+            src.write_text(json.dumps({"metadata": {"description": "new text"}, "actions": acts}))
+            dest, st = hp.place(src, video, dry=False)
+            self.assertEqual(st, "already there")
+            self.assertFalse((d / "clip.hismith.funscript").exists())
