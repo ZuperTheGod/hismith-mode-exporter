@@ -1,0 +1,10 @@
+# personal data produced by the tool - never commit
+work/
+*.funscript
+*.sqlite
+*.apk
+*.jsonl
+# python
+__pycache__/
+*.pyc
+.venv/

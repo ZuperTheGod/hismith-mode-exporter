@@ -1,0 +1,4 @@
+mitmproxy>=10
+rapidfuzz>=3
+numpy>=1.24
+cryptography>=41
