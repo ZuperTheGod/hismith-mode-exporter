@@ -84,6 +84,23 @@ python hsx.py review --library "D:\Videos"
 
 On Windows you can double-click `hsx.bat` for a guided run.
 
+### Syncing scripts to videos (sync editor)
+
+Modes recorded in the Hismith app usually don't start at 0:00 of the video, and the app can insert
+extra pauses while saving, so the script drifts further off after each one. The review server has a
+sync editor for this at **http://127.0.0.1:8765/sync** (linked from the review page):
+
+1. **Start offset**: nudge the whole script earlier/later (`[` `]`, Shift for 1 s) until the first strokes
+   line up. *Suggest from video* gives a rough first guess from the video's motion.
+2. **Drift**: when it goes out of sync later on, pause there, nudge (`-` `=`) until it lines up, press **Anchor**
+   (`Enter`). The difference is taken out of (or added to) the nearest pause *before* that point, so the
+   strokes themselves are never stretched. Repeat for each place it drifts.
+3. **Save** (`Ctrl+S`) writes the synced funscript next to the video and stores the sync in `work/sync/`,
+   so re-running `pair` reproduces it.
+
+The pink bar next to the video shows the script's position live. Optionally press **Connect** with
+[Intiface Central](https://intiface.com/central/) running to drive your device while you watch.
+
 ### Useful options
 
 | command | option | what it does |

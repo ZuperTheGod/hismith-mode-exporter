@@ -222,3 +222,34 @@ class SameStrokesTests(unittest.TestCase):
             dest, st = hp.place(src, video, dry=False)
             self.assertEqual(st, "already there")
             self.assertFalse((d / "clip.hismith.funscript").exists())
+
+
+class UpdateOwnFileTests(unittest.TestCase):
+    def test_same_pattern_updates_other_pattern_does_not(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            v = d / "clip.mp4"
+            v.write_bytes(b"x")
+            mk = lambda title, pos: json.dumps({"metadata": {"type": "hismith-position", "title": title},
+                                                "actions": [{"at": 0, "pos": pos}]})
+            (d / "clip.funscript").write_text(mk("A", 10))
+            a2 = d / "a2.funscript"
+            a2.write_text(mk("A", 20))
+            self.assertEqual(hp.place(a2, v, dry=False), (d / "clip.funscript", "updated"))
+            b = d / "b.funscript"
+            b.write_text(mk("B", 30))
+            dest, st = hp.place(b, v, dry=False)
+            self.assertEqual(dest.name, "clip.hismith.funscript")
+            self.assertEqual(json.loads((d / "clip.funscript").read_text())["actions"][0]["pos"], 20)
+
+
+class NameCollisionTests(unittest.TestCase):
+    def test_names_differing_only_in_case_get_separate_files(self):
+        with tempfile.TemporaryDirectory() as d:
+            w = Path(d)
+            raw = [{"name": n, "points": [[0, 1]], "duration_field": 1000}
+                   for n in ["Monster fun", "Monster Fun", "x", "x", "x (2)"]]
+            (w / "patterns_raw.json").write_text(json.dumps(raw))
+            names = [p["name"] for p in hp.load_patterns(w, 100)]
+            self.assertEqual(len({hp.safe_name(n).lower() for n in names}), 5, names)
+            self.assertEqual(names[0], "Monster fun")

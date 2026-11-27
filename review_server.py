@@ -13,6 +13,7 @@ from urllib.parse import urlparse, parse_qs, unquote
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import hismith_pair as hp  # noqa: E402
+import sync_editor  # noqa: E402
 
 WORK = Path(os.environ.get("HSX_WORK", HERE / "work"))
 CSV = WORK / "pairing_review.csv"
@@ -33,6 +34,7 @@ def load(library, stash_db):
     VNAMES = [hp.norm(v["path"].stem + " " + (v.get("title") or "")) for v in VIDS]
     ROWS = list(csv.DictReader(CSV.open(encoding="utf-8-sig")))
     DEC = json.loads(DECISIONS.read_text(encoding="utf-8")) if DECISIONS.exists() else {}
+    sync_editor.init(WORK, hp, ROWS, DEC, VBYPATH)
     print(f"  {len(VIDS)} videos, {len(ROWS)} patterns")
 
 
@@ -165,6 +167,8 @@ class H(BaseHTTPRequestHandler):
             self._json(search(q.get("q", [""])[0], float(q.get("len", ["0"])[0] or 0)))
         elif u.path == "/video":
             self.video(unquote(q.get("p", [""])[0]))
+        elif sync_editor.handle_get(self, u.path, q):
+            pass
         else:
             self.send_error(404)
 
@@ -179,6 +183,8 @@ class H(BaseHTTPRequestHandler):
             self._json(undo(body["funscript"]))
         elif self.path == "/api/skip":
             self._json(skip(body["funscript"]))
+        elif sync_editor.handle_post(self, self.path, body):
+            pass
         else:
             self.send_error(404)
 
@@ -250,7 +256,8 @@ video{width:100%;max-height:300px;margin-top:8px;border-radius:8px;background:#0
 <span class="pill">to review <b id="nleft">…</b></span><span class="pill">paired here <b id="ndone">0</b></span>
 <input type="text" id="filter" placeholder="Filter patterns…">
 <label><input type="checkbox" id="showall"> include auto-paired</label>
-<label><input type="checkbox" id="hidedone" checked> hide finished</label></header>
+<label><input type="checkbox" id="hidedone" checked> hide finished</label>
+<a href="/sync" style="margin-left:auto;color:#e64ac0;font-weight:600">Sync editor →</a></header>
 <main id="list"><div class="empty">Loading…</div></main>
 <script>
 let DATA=[];const $=s=>document.querySelector(s);
@@ -308,7 +315,7 @@ def main():
     load(a.library, a.stash_db)
     srv = ThreadingHTTPServer(("127.0.0.1", a.port), H)
     url = f"http://127.0.0.1:{a.port}"
-    print("review page:", url, "  (Ctrl+C to stop)")
+    print("review page:", url, "   sync editor:", url + "/sync", "  (Ctrl+C to stop)")
     if not a.no_browser:
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()
     try:

@@ -25,6 +25,7 @@ except ImportError:
     fuzz = None
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
 VIDEO_EXT = {".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4v", ".wmv", ".flv", ".ts"}
 STOP = {"funscript", "hismith", "pattern", "mode", "script", "the", "a", "an", "and", "of", "my", "new", "in", "to",
         "by", "with", "for", "on", "is", "1080p", "720p", "480p", "360p", "2160p", "4k", "hd", "uhd", "fhd", "full",
@@ -56,14 +57,19 @@ def load_patterns(work, interval_ms):
         name = (p.get("name") or f"pattern_{i:03d}").strip()
         pats.append({"name": name, "points": pts, "duration_s": dur_ms / 1000.0})
     # keep unique names
-    seen = {}
+    seen = {}                       # case-insensitive: Windows treats "Abc" and "abc" as the same file
     for p in pats:
         n = p["name"]
-        if n in seen:
-            seen[n] += 1
-            p["name"] = f"{n} ({seen[n]})"
+        k = safe_name(n).lower()
+        if k in seen:
+            seen[k] += 1
+            p["name"] = f"{n} ({seen[k]})"
+            while safe_name(p["name"]).lower() in seen:
+                seen[k] += 1
+                p["name"] = f"{n} ({seen[k]})"
+            seen[safe_name(p["name"]).lower()] = 1
         else:
-            seen[n] = 1
+            seen[k] = 1
     return pats
 
 
@@ -153,19 +159,26 @@ OLD_TYPES = {"hismith-speed-converted"}          # files written by earlier, wro
 
 
 def write_funscript(path, pat, args, source_note):
+    import hssync
+    points, dur_ms = pat["points"], pat["duration_s"] * 1000
+    sync = hssync.load_sync(getattr(args, "work", HERE / "work"), pat["name"])
+    if sync:                                         # saved in the sync editor: offset + removed gaps
+        out, _ = hssync.apply_sync(hssync.expand(points, dur_ms), sync)
+        points, dur_ms = hssync.to_points(out), len(out) * hssync.TICK
     if getattr(args, "convert", "position") == "speed":
-        acts = speed_to_funscript(pat["points"], pat["duration_s"] * 1000, args.max_hz, args.lo, args.hi, args.min_speed)
+        acts = speed_to_funscript(points, dur_ms, args.max_hz, args.lo, args.hi, args.min_speed)
         kind = "hismith-speed-converted"
     else:
-        acts = position_to_funscript(pat["points"], pat["duration_s"] * 1000, args.interval_ms,
+        acts = position_to_funscript(points, dur_ms, args.interval_ms,
                                      keep_all=args.all_points, invert=args.invert)
         kind = "hismith-position"
     doc = {
         "version": "1.0", "inverted": False, "range": 100,
         "metadata": {"title": pat["name"], "creator": "Hismith app",
-                     "description": source_note, "duration": round(pat["duration_s"]),
+                     "description": source_note, "duration": round(dur_ms / 1000),
                      "type": kind,
-                     "hismith_points": [[int(t), round(s, 1)] for t, s in pat["points"]]},
+                     "hismith_points": [[int(t), round(s, 1)] for t, s in pat["points"]],
+                     **({"sync": sync} if sync else {})},
         "actions": acts,
     }
     path.write_text(json.dumps(doc, separators=(",", ":")), encoding="utf-8")
@@ -419,6 +432,17 @@ def place(funscript_src, video, dry):
             if not dry:
                 d.write_bytes(data)
             return d, "replaced old conversion" if not dry else "would replace old conversion"
+    new_title = json.loads(data).get("metadata", {}).get("title")
+    for d in (video.with_suffix(".funscript"), video.with_name(video.stem + ".hismith.funscript")):
+        if d.exists():                                   # our own earlier file for the SAME pattern -> update it
+            try:
+                md = json.loads(d.read_bytes()).get("metadata", {})
+            except Exception:
+                continue
+            if md.get("type") == "hismith-position" and md.get("title") == new_title:
+                if not dry:
+                    d.write_bytes(data)
+                return d, "updated" if not dry else "would update"
     dest = video.with_suffix(".funscript")
     if dest.exists():
         dest = video.with_name(video.stem + ".hismith.funscript")
